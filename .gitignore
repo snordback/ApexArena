@@ -1,0 +1,13 @@
+# macOS
+.DS_Store
+
+# Local tool settings (Claude Code launch config, local permissions)
+.claude/
+
+# Never commit secrets: Supabase secret / service-role keys, database passwords
+.env
+.env.*
+*.local
+
+# Python cache (from running the tools)
+__pycache__/
