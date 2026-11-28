@@ -213,13 +213,14 @@
     <div id="nickname-dialog" class="hidden fixed inset-0 z-[60] flex items-center justify-center bg-black/60">
         <form id="nickname-form" class="neon-glass border border-cyan-400/40 rounded-xl p-5 w-[22rem] flex flex-col gap-3">
             <div class="racing-font font-extrabold text-[#00f3ff] tracking-wider uppercase">Choose your nickname</div>
+            <p id="nickname-hint" class="hidden text-sm font-bold text-white"></p>
             <p class="text-xs text-cyan-100/70">Shown on the leaderboards. 3–20 characters: letters, numbers, spaces, - or _.</p>
             <p class="text-[11px] text-amber-200/80">Your nickname, best lap times and ghost laps are public: anyone can see them on the leaderboards. They are uploaded automatically. Your account is kept in this browser only.</p>
             <div id="captcha-box" class="hidden min-h-[65px]"></div>
             <input id="nickname-input" maxlength="20" autocomplete="off" spellcheck="false" class="bg-[#030812] border border-cyan-500/40 focus:border-[#00f3ff] outline-none rounded-lg px-3 py-2 text-white font-bold" placeholder="e.g. ApexHunter">
             <div id="nickname-error" class="text-xs text-rose-400 min-h-[1rem]"></div>
             <div class="flex justify-end gap-2">
-                <button type="button" onclick="closeNicknameDialog()" class="px-3 py-1.5 rounded-lg text-xs font-bold text-cyan-100/80 border border-cyan-500/30 cursor-pointer">Cancel (Esc)</button>
+                <button type="button" onclick="closeNicknameDialog(true)" class="px-3 py-1.5 rounded-lg text-xs font-bold text-cyan-100/80 border border-cyan-500/30 cursor-pointer">Skip (Esc)</button>
                 <button type="submit" id="nickname-save" class="px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#00f3ff] text-[#040711] cursor-pointer">Save (Enter)</button>
             </div>
         </form>
@@ -233,7 +234,10 @@
          */
 
         const canvas = document.getElementById('gameCanvas');
-        const ctx = canvas.getContext('2d');
+        const screenCtx = canvas.getContext('2d');
+        // All drawing goes through ctx. It normally points at the screen; while the static
+        // background is being cached it temporarily points at the cache canvas instead.
+        let ctx = screenCtx;
 
         // Fixed world coordinates (1000 x 580), always scaled to fit the screen without scrollbars
         // The view always shows 1000 x 580 world units, so the kart is the same size on every track.
@@ -2977,18 +2981,36 @@
          * Draws the whole game world: the glossy glass grid of the neon arena,
          * sharp light barriers, sectors, the ghost car and the light-runner kart.
          */
-        function draw() {
-            const track = TRACKS[currentTrackIndex];
-            const roadWidth = track.roadWidth;
+        // ===== Static background cache =====
+        // The glowing track and arena never change during a race, but their neon glow
+        // (shadowBlur) is expensive for the graphics card at full Retina resolution and caused
+        // dropped frames. They are drawn once per track / window size into an off-screen
+        // canvas and copied to the screen every frame instead.
+        const STATIC_LAYER_MAX_PIXELS = 12000000;   // ~48 MB; biggest tracks render slightly below Retina sharpness
+        const staticLayer = { canvas: document.createElement('canvas'), key: '' };
 
-            // 1. Deep glass-black arena floor
-            ctx.fillStyle = '#02050c';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        function drawStaticLayer(roadWidth) {
+            const cacheScale = Math.min(scale, Math.sqrt(STATIC_LAYER_MAX_PIXELS / (WORLD_W * WORLD_H)));
+            const key = currentTrackIndex + '|' + cacheScale.toFixed(4) + '|' + WORLD_W + 'x' + WORLD_H;
+            if (staticLayer.key !== key) {
+                const layer = staticLayer.canvas;
+                layer.width = Math.ceil(WORLD_W * cacheScale);
+                layer.height = Math.ceil(WORLD_H * cacheScale);
+                const layerCtx = layer.getContext('2d');
+                layerCtx.setTransform(cacheScale, 0, 0, cacheScale, 0, 0);
+                ctx = layerCtx;
+                try {
+                    drawWorldBackground(roadWidth);
+                } finally {
+                    ctx = screenCtx;
+                }
+                staticLayer.key = key;
+            }
+            ctx.drawImage(staticLayer.canvas, 0, 0, WORLD_W, WORLD_H);
+        }
 
-            ctx.save();
-            ctx.translate(offsetX, offsetY);
-            ctx.scale(scale, scale);
-
+        /** Arena floor glow, grid, walls, glowing track, kerbs, sector lines and start grid (world units). */
+        function drawWorldBackground(roadWidth) {
             // 2. Arena outer ring and subtle light glow
             const arenaGrad = ctx.createRadialGradient(
                 WORLD_W * 0.5, WORLD_H * 0.5, 40,
@@ -3074,6 +3096,23 @@
             drawSectorLine(sectorLines[1], roadWidth, 'S1');
             drawSectorLine(sectorLines[2], roadWidth, 'S2');
             drawStartFinishGrid(sectorLines[0], roadWidth);
+        }
+
+        function draw() {
+            const track = TRACKS[currentTrackIndex];
+            const roadWidth = track.roadWidth;
+
+            // 1. Deep glass-black arena floor
+            ctx.fillStyle = '#02050c';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.save();
+            ctx.translate(offsetX, offsetY);
+            ctx.scale(scale, scale);
+
+            // 2-5. Static background (arena, grid, glowing track, sector lines, start grid):
+            // drawn once per track into a cache and copied here every frame
+            drawStaticLayer(roadWidth);
 
             // 6. Tire marks, light ribbon and sparks
             drawTireMarks();
@@ -3112,8 +3151,11 @@
 
         function resizeCanvas() {
             const parent = canvas.parentElement;
-            canvas.width = parent.clientWidth;
-            canvas.height = parent.clientHeight;
+            // Draw at the screen's real resolution (sharp on Retina / HiDPI), capped at 2x for speed.
+            // scale below then includes this factor, so all world drawing stays the same size on screen.
+            const dpr = Math.min(2, window.devicePixelRatio || 1);
+            canvas.width = Math.round(parent.clientWidth * dpr);
+            canvas.height = Math.round(parent.clientHeight * dpr);
 
             const sx = canvas.width / VIEW_W;
             const sy = canvas.height / VIEW_H;
@@ -3251,9 +3293,24 @@
                 const { data: { session } } = await db.auth.getSession();
                 if (!session) {
                     setOnlineStatus('needs-nickname');
+                    promptNicknameOnStart();
+                    return;
+                }
+                // The stored login may have expired or been revoked: check it with the server
+                const { error: userErr } = await db.auth.getUser();
+                if (userErr) {
+                    console.warn('Stored login is no longer valid:', userErr.message);
+                    await db.auth.signOut({ scope: 'local' });
+                    setOnlineStatus('needs-nickname');
+                    promptNicknameOnStart();
                     return;
                 }
                 online.userId = session.user.id;
+
+                // If the login is dropped later (e.g. a failed renewal), stop acting as signed in
+                db.auth.onAuthStateChange((event, newSession) => {
+                    if (event === 'SIGNED_OUT' || (!newSession && online.userId)) handleSignedOut();
+                });
 
                 // Registered already?
                 const { data: player, error: pErr } = await db.from('players').select('nickname').eq('id', online.userId).maybeSingle();
@@ -3264,6 +3321,7 @@
                     syncLocalBests();
                 } else {
                     setOnlineStatus('needs-nickname');
+                    promptNicknameOnStart();
                 }
             } catch (e) {
                 console.warn('Online play unavailable:', e);
@@ -3281,7 +3339,10 @@
             releaseKeys();
             document.getElementById('nickname-dialog').classList.remove('hidden');
             document.getElementById('nickname-error').textContent = online.nickname
-                ? 'Changing your nickname is not supported yet.' : message;
+                ? 'Changing your nickname is not supported yet.' : '';
+            const hint = document.getElementById('nickname-hint');
+            hint.textContent = online.nickname ? '' : message;
+            hint.classList.toggle('hidden', !hint.textContent);
             if (!online.userId) showCaptcha();
             const input = document.getElementById('nickname-input');
             input.value = online.nickname || '';
@@ -3290,9 +3351,23 @@
             setTimeout(() => input.focus(), 0);
         }
 
-        function closeNicknameDialog() {
+        const NICK_SKIP_KEY = 'apexarena_nickname_skipped';
+
+        /** skipped = the player chose Skip / Esc: don't ask again until the browser is restarted. */
+        function closeNicknameDialog(skipped = false) {
             nicknameDialogOpen = false;
             document.getElementById('nickname-dialog').classList.add('hidden');
+            if (skipped && !online.nickname) {
+                try { sessionStorage.setItem(NICK_SKIP_KEY, '1'); } catch (e) {}
+            }
+        }
+
+        /** On start-up without a nickname: invite the player to choose one (unless skipped this session). */
+        function promptNicknameOnStart() {
+            let skipped = false;
+            try { skipped = sessionStorage.getItem(NICK_SKIP_KEY) === '1'; } catch (e) {}
+            if (skipped || nicknameDialogOpen) return;
+            openNicknameDialog('Choose a nickname to save your times on the online leaderboards, or skip to play offline.');
         }
 
         async function saveNickname(e) {
@@ -3363,6 +3438,46 @@
             });
         }
 
+        /** The game was signed in, but the login is gone: say so and offer to choose a nickname again. */
+        function handleSignedOut() {
+            if (!online.userId) return;
+            online.userId = null;
+            online.nickname = null;
+            online.myRank = {};
+            setOnlineStatus('needs-nickname');
+            updateRankUI();
+            showOnlineToast('🌐 Your online login ended. Choose a nickname to keep saving online.', 'yellow');
+        }
+
+        /** Makes sure there is a valid login before writing; renews it if it is about to expire. */
+        async function ensureSession() {
+            const db = online.client;
+            const { data: { session } } = await db.auth.getSession();
+            if (!session) return null;
+            if (session.expires_at * 1000 - Date.now() < 60000) {
+                const { data, error } = await db.auth.refreshSession();
+                if (error) return null;
+                return data.session;
+            }
+            return session;
+        }
+
+        /** Calls a write function; on a login problem renews the login once and retries. */
+        async function rpcSignedIn(name, args) {
+            const db = online.client;
+            const isAuthError = (e) => e && (e.code === '42501' || /JWT|permission denied|not authenticated/i.test(e.message || ''));
+            let res = await db.rpc(name, args);
+            if (isAuthError(res.error)) {
+                const { error: refreshErr } = await db.auth.refreshSession();
+                if (!refreshErr) res = await db.rpc(name, args);
+                if (refreshErr || isAuthError(res.error)) {
+                    handleSignedOut();
+                    return { data: null, error: { message: 'signed out', signedOut: true } };
+                }
+            }
+            return res;
+        }
+
         /** Sends a local personal best; uploads its ghost if it is also the online best. */
         async function onlineSubmitBest(trackIdx, { quiet = false } = {}) {
             if (!onlineReady()) return null;
@@ -3373,7 +3488,9 @@
             const lapMs = Math.round(record.bestTime * 1000);
             const db = online.client;
             try {
-                const { data: result, error } = await db.rpc('submit_lap', { p_track_code: code, p_lap_time_ms: lapMs });
+                if (!(await ensureSession())) { handleSignedOut(); return null; }
+                const { data: result, error } = await rpcSignedIn('submit_lap', { p_track_code: code, p_lap_time_ms: lapMs });
+                if (error && error.signedOut) return null;   // handleSignedOut already told the player
                 if (error) throw error;
                 delete online.leaderboards[code];
                 online.myRank[code] = { place: result.place, total: result.total };
@@ -3394,7 +3511,7 @@
                     const { error: upErr } = await db.storage.from(GHOST_BUCKET)
                         .upload(path, new Blob([body], { type: 'application/json' }), { upsert: true, contentType: 'application/json' });
                     if (upErr) throw upErr;
-                    const { error: gErr } = await db.rpc('attach_ghost', {
+                    const { error: gErr } = await rpcSignedIn('attach_ghost', {
                         p_track_code: code, p_lap_time_ms: lapMs, p_file_size_bytes: body.length
                     });
                     if (gErr) throw gErr;
@@ -3408,7 +3525,7 @@
                 return result;
             } catch (e) {
                 console.warn('Lap upload failed:', e);
-                if (!quiet) showOnlineToast(`🌐 Not saved online: ${e.message || e}`, 'red');
+                if (!quiet && !e.signedOut) showOnlineToast(`🌐 Not saved online: ${e.message || e}`, 'red');
                 return null;
             }
         }
@@ -3590,7 +3707,7 @@
 
         document.getElementById('nickname-form').addEventListener('submit', saveNickname);
         document.getElementById('nickname-input').addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') { e.preventDefault(); closeNicknameDialog(); }
+            if (e.key === 'Escape') { e.preventDefault(); closeNicknameDialog(true); }
         });
 
         // Keyboard controls

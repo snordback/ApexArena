@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!--
+  Store-page images for Apex Arena (itch.io cover and screenshots).
+
+  Loads index.html OFFLINE (no Supabase calls, no real player names), lets the built-in
+  test driver drive real laps to set up each scene, then freezes the frame. Nothing is
+  saved: records, sound and online uploads are switched off inside the capture.
+
+  Rendered by tools/capture_store_images.sh with headless Chrome:
+    capture.html?scene=rival | split | record | menu | cover
+-->
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;800;900&family=Inter:wght@600;800&display=swap" rel="stylesheet">
+<style>
+    html, body { margin: 0; height: 100%; background: #02050c; overflow: hidden; }
+    iframe { border: 0; width: 100vw; height: 100vh; display: block; }
+    #title { display: none; position: fixed; inset: 0; pointer-events: none; }
+    .cover #title { display: block; }
+    .cover-shade { position: absolute; inset: 0;
+        background: linear-gradient(180deg, rgba(2,5,12,0.88) 0%, rgba(2,5,12,0.25) 34%, rgba(2,5,12,0) 55%, rgba(2,5,12,0.35) 80%, rgba(2,5,12,0.9) 100%); }
+    .logo { position: absolute; top: 6.5%; left: 0; right: 0; text-align: center;
+        font-family: 'Orbitron', sans-serif; font-weight: 900; font-style: italic; letter-spacing: 0.04em;
+        font-size: 9.2vw; line-height: 1; white-space: nowrap; color: #00f3ff;
+        text-shadow: 0 0 12px rgba(0,243,255,0.9), 0 0 38px rgba(0,243,255,0.55), 0 0 80px rgba(0,243,255,0.35); }
+    .logo .bolt { color: #ff9e2c; text-shadow: 0 0 14px rgba(255,158,44,0.9), 0 0 40px rgba(255,158,44,0.5); margin-right: 0.15em; font-style: normal; }
+    .tag { position: absolute; bottom: 7%; left: 0; right: 0; text-align: center; font-family: 'Orbitron', sans-serif;
+        font-weight: 700; letter-spacing: 0.32em; font-size: 3.3vw; color: #e6fbff; text-transform: uppercase;
+        text-shadow: 0 0 10px rgba(0,243,255,0.6); }
+    .tag b { color: #c34cff; text-shadow: 0 0 12px rgba(195,76,255,0.8); font-weight: 800; }
+</style>
+</head>
+<body>
+<iframe id="game"></iframe>
+<div id="title">
+    <div class="cover-shade"></div>
+    <div class="logo"><span class="bolt">⚡</span>APEX ARENA</div>
+    <div class="tag">Every <b>0.001 s</b> counts</div>
+</div>
+
+<script>
+const scene = new URLSearchParams(location.search).get('scene') || 'rival';
+if (scene === 'cover') document.body.classList.add('cover');
+
+// Runs inside the game page (it has access to the game's variables and functions)
+const PRELUDE = `
+    saveRecordsToStorage = function () {};        // never touch saved records
+    onlineSubmitBest = async function () { return null; };
+    playCrowdCheer = function () {};
+    initAudio = function () {};
+
+    function stopTimers() {
+        ['split-popup', 'lap-banner', 'online-toast'].forEach(id => clearTimeout(document.getElementById(id)._timer));
+    }
+
+    // Built-in test driver: follows the centre line, looking lookPx ahead, lifting / braking in tight bits
+    function drive(p, until, maxSeconds = 120) {
+        const pts = smoothTrackPoints, n = pts.length;
+        const lookN = Math.max(4, Math.round(p.lookPx / (trackLength / n)));
+        let best = 0, bd = 1e18;
+        for (let j = 0; j < n; j++) { const d = (pts[j].x - kart.x) ** 2 + (pts[j].y - kart.y) ** 2; if (d < bd) { bd = d; best = j; } }
+        for (let i = 0; i < 240 * maxSeconds; i++) {
+            let bd2 = 1e18, bi = best;
+            for (let k = -8; k <= 24; k++) { const j = (best + k + n) % n; const d = (pts[j].x - kart.x) ** 2 + (pts[j].y - kart.y) ** 2; if (d < bd2) { bd2 = d; bi = j; } }
+            best = bi;
+            const tp = pts[(best + lookN) % n];
+            let a = Math.atan2(tp.y - kart.y, tp.x - kart.x) - kart.angle;
+            while (a > Math.PI) a -= 2 * Math.PI;
+            while (a < -Math.PI) a += 2 * Math.PI;
+            keys.right = a > 0.04; keys.left = a < -0.04;
+            const sharp = Math.abs(a) > (p.th || 9);
+            keys.up = p.mode === 'full' ? true : !sharp;
+            keys.down = p.mode === 'brake' && sharp && kart.speed > (p.bs || 200);
+            updatePhysics(FIXED_DT);
+            if (until()) break;
+        }
+        keys.up = keys.down = keys.left = keys.right = false;
+    }
+
+    function startTrack(id) {
+        selectTrack(TRACKS.findIndex(t => t.id === id));
+        closeTrackSelect();
+    }
+
+    // Drive whole laps; the first clean flying lap becomes this track's record + purple ghost
+    function lapsWith(p, count) {
+        const target = lapNumber + count;
+        drive(p, () => lapNumber >= target);
+    }
+
+    // A rival's ghost: drive with a different style, keep its record lap, then forget the record
+    function makeRival(id, p, nickname) {
+        // Try a few driving styles until one sets a clean (not deleted) lap to use as the rival ghost
+        const styles = [p, { lookPx: 170, mode: 'lift', th: 0.5 }, { lookPx: 160, mode: 'lift', th: 0.35 },
+                        { lookPx: 160, mode: 'brake', th: 0.5, bs: 200 }, { lookPx: 140, mode: 'full' }];
+        const i = TRACKS.findIndex(t => t.id === id);
+        for (const style of styles) {
+            trackRecords[i] = emptyRecord();
+            startTrack(id);
+            lapsWith(style, 3);
+            if (trackRecords[i].ghostFrames) break;
+        }
+        const frames = trackRecords[i].ghostFrames;
+        if (!frames) throw new Error('no clean rival lap on track ' + id);
+        rivalGhosts[id] = { ghostId: 'rival', nickname, lapMs: Math.round(trackRecords[i].bestTime * 1000), frames };
+        trackRecords[i] = emptyRecord();
+        sessionBests[i] = { lap: null, sectors: [null, null, null] };
+    }
+
+    function freeze(keep = []) {
+        for (let k = 0; k < 90; k++) updateCamera(1 / 60);   // let the camera settle as it would while driving
+        trackSelectOpen = true;                               // stops physics; the menu overlay stays hidden
+        stopTimers();
+        ['split-popup', 'lap-banner', 'online-toast'].forEach(id => {
+            const el = document.getElementById(id);
+            el.style.transition = 'none';
+            el.style.opacity = keep.includes(id) ? '1' : '0';
+            el.style.transform = keep.includes(id) && id === 'split-popup' ? 'translate(-50%, 0)' : '';
+        });
+    }
+
+    // Physics is deterministic: run the scene once scoring every moment, then replay it exactly
+    // and stop at the best-looking moment (kart sliding, own ghost and rival close by).
+    function bestMoment(setup, style, score, fromT, toT) {
+        setup();
+        const lap = lapNumber;
+        let bestT = fromT, bestS = -Infinity;
+        drive(style, () => {
+            if (lapNumber !== lap) return true;                 // stay within this one lap
+            if (currentLapTime > fromT) { const v = score(); if (v > bestS) { bestS = v; bestT = currentLapTime; } }
+            return currentLapTime >= toT;
+        }, toT + 10);
+        setup();
+        drive(style, () => currentLapTime >= bestT - 1e-9, toT + 10);
+        return bestT;
+    }
+
+    function chaseScore(trackId) {
+        const bump = (d, ideal, width) => Math.max(0, 1 - Math.abs(d - ideal) / width);
+        return () => {
+            const rv = rivalGhosts[trackId];
+            const g = getGhostStateAt(currentLapTime);
+            const r = rv ? getGhostStateAt(currentLapTime, rv.frames) : null;
+            const dg = g ? Math.hypot(g.x - kart.x, g.y - kart.y) : 1e9;
+            const dr = r ? Math.hypot(r.x - kart.x, r.y - kart.y) : 1e9;
+            return kart.slideIntensity * 1.2 + bump(dr, 150, 120) * 1.5 + bump(dg, 95, 80);
+        };
+    }
+
+    function ownLaps(id, style) {
+        return () => {
+            const i = TRACKS.findIndex(t => t.id === id);
+            trackRecords[i] = emptyRecord();
+            sessionBests[i] = { lap: null, sectors: [null, null, null] };
+            startTrack(id);
+            lapsWith(style, 2);
+        };
+    }
+`;
+
+const SCENES = {
+    // 1. Big scrolling track: sliding through a hairpin, own ghost and a rival ghost close by
+    rival: `
+        makeRival(30, { lookPx: 200, mode: 'lift', th: 0.5 }, 'NOVA');
+        bestMoment(ownLaps(30, { lookPx: 160, mode: 'lift', th: 0.5 }), { lookPx: 150, mode: 'lift', th: 0.45 }, chaseScore(30), 2.5, 19);
+        freeze();
+    `,
+    // 2. Whole screen-size track, split pop-up beating the record
+    split: `
+        startTrack(12);
+        lapsWith({ lookPx: 160, mode: 'brake', th: 0.5, bs: 200 }, 2);
+        drive({ lookPx: 150, mode: 'brake', th: 0.5, bs: 200 }, () => nextGateIndex === 0);   // just past S2
+        drive({ lookPx: 150, mode: 'brake', th: 0.5, bs: 200 }, () => currentLapTime > currentSectorSplits[1] + 0.35);
+        const delta = -0.087;
+        showSplitDelta(2, delta, currentSectorSplits[1] - currentSectorSplits[0], 'purple');
+        setTimingText('sector-2', currentSectorSplits[1] - currentSectorSplits[0], 'purple');
+        freeze(['split-popup']);
+    `,
+    // 3. Crossing the line with a new record
+    record: `
+        startTrack(21);
+        lapsWith({ lookPx: 110, mode: 'lift', th: 0.25 }, 2);
+        lapsWith({ lookPx: 160, mode: 'full' }, 1);
+        drive({ lookPx: 160, mode: 'full' }, () => currentLapTime > 0.35);
+        freeze(['lap-banner', 'split-popup']);
+    `,
+    // 4. Track select with medals and a sample leaderboard (made-up names, not real players)
+    menu: `
+        const medalTimes = { 4: 'gold', 14: 'gold', 0: 'silver', 16: 'gold', 15: 'bronze', 7: 'silver', 19: 'gold',
+                             6: 'bronze', 20: 'silver', 21: 'gold', 13: 'bronze', 32: 'silver', 12: 'gold' };
+        TRACKS.forEach((t, i) => {
+            const m = medalTimes[t.id];
+            if (m) trackRecords[i].bestTime = +(t.medals[m] - 0.013 - (t.id % 7) * 0.011).toFixed(3);
+        });
+        online.client = {};
+        online.status = 'ready';
+        online.userId = 'me';
+        online.nickname = 'ApexHunter';
+        setOnlineStatus('ready');
+        const focusIdx = TRACKS.findIndex(t => t.id === 21);
+        online.trackUuids['track_21'] = 'demo';
+        const best = trackRecords[focusIdx].bestTime;
+        online.leaderboards['track_21'] = { at: Date.now() + 1e9, rows: [
+            { place: 1, player_id: 'a', nickname: 'NOVA', lap_time_ms: Math.round(best * 1000) - 214, ghost_id: 'g1' },
+            { place: 2, player_id: 'b', nickname: 'Gridlock', lap_time_ms: Math.round(best * 1000) - 131, ghost_id: 'g2' },
+            { place: 3, player_id: 'c', nickname: 'Vector_9', lap_time_ms: Math.round(best * 1000) - 47, ghost_id: 'g3' },
+            { place: 4, player_id: 'me', nickname: 'ApexHunter', lap_time_ms: Math.round(best * 1000), ghost_id: 'g4' },
+            { place: 5, player_id: 'e', nickname: 'Kestrel', lap_time_ms: Math.round(best * 1000) + 58, ghost_id: 'g5' },
+            { place: 6, player_id: 'f', nickname: 'LumenRacer', lap_time_ms: Math.round(best * 1000) + 190, ghost_id: 'g6' },
+            { place: 7, player_id: 'g', nickname: 'Drift Theory', lap_time_ms: Math.round(best * 1000) + 344, ghost_id: 'g7' }
+        ] };
+        openTrackSelect();
+        setTrackSelectFocus(focusIdx);
+        renderLeaderboard(focusIdx);
+        document.querySelector('#track-select .overflow-y-auto').scrollTop = 0;
+    `,
+    // Cover: zoomed in on a drifting kart, ghosts around it, no HUD
+    cover: `
+        const css = document.createElement('style');
+        css.textContent = 'header, main > div { display: none !important; }';
+        document.head.appendChild(css);
+        resizeCanvas();
+        makeRival(30, { lookPx: 200, mode: 'lift', th: 0.5 }, 'NOVA');
+        bestMoment(ownLaps(30, { lookPx: 160, mode: 'lift', th: 0.5 }), { lookPx: 150, mode: 'lift', th: 0.45 }, chaseScore(30), 2.5, 19);
+        // Zoom in; re-apply after any resize (the game recalculates its scale on resize)
+        // Fixed framing for the cover: kart just below the middle, between the title and the tagline
+        updateCamera = function () {
+            offsetX = -(kart.x - canvas.width / scale / 2) * scale;
+            offsetY = -(kart.y - canvas.height / scale * 0.52) * scale;
+        };
+        const zoom = () => { resizeCanvas(); scale *= 2.1; updateCamera(); };
+        window.addEventListener('resize', zoom);
+        zoom();
+        freeze();
+    `
+};
+
+(async () => {
+    let src = await (await fetch('../index.html')).text();
+    src = src.replace(/url: 'https:\/\/[^']+'/, "url: ''");          // offline: no Supabase, no real players
+    src = src.replace('<head>', '<head><base href="' + new URL('../', location.href).href + '">');
+    const frame = document.getElementById('game');
+    frame.onload = () => {
+        const w = frame.contentWindow;
+        const run = () => {
+            // TRACKS is a const in the game, so it isn't on window: check from inside the page
+            const ready = w.document.getElementById('track-grid') && w.document.getElementById('track-grid').children.length
+                && w.eval("typeof TRACKS !== 'undefined' && typeof smoothTrackPoints !== 'undefined' && smoothTrackPoints.length > 0");
+            if (!ready) return setTimeout(run, 100);
+            try {
+                w.eval(PRELUDE + SCENES[scene]);
+                document.title = 'ready';
+            } catch (e) {
+                document.title = 'error: ' + e.message;
+                console.error(e);
+            }
+        };
+        setTimeout(run, 300);
+    };
+    frame.srcdoc = src;
+})();
+</script>
+</body>
+</html>

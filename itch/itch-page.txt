@@ -1,0 +1,105 @@
+APEX ARENA - ITCH.IO PAGE
+=========================
+
+Everything to fill in on itch.io's "Edit game" page, plus the texts to paste.
+
+
+BASICS
+------
+Title ............................ Apex Arena
+Project URL ...................... apex-arena   (yourname.itch.io/apex-arena)
+Short description or tagline ..... Neon time-attack racing where every 0.001 s counts. Beat your ghost, climb the leaderboards.
+Classification ................... Games
+Kind of project .................. HTML
+Release status ................... Released   (or "In development" if more updates are coming soon)
+Pricing .......................... No payments   (or "$0 or donate" for tips)
+
+
+UPLOADS
+-------
+Upload a zip that contains ONLY index.html at the top level, and tick
+"This file will be played in the browser".
+(tools/, supabase/ and itch/ are not needed in the upload.)
+
+Make the zip from the project folder:
+    zip apex-arena.zip index.html
+
+
+EMBED OPTIONS
+-------------
+Viewport dimensions .............. 1280 x 790
+Mobile friendly .................. off   (keyboard only)
+Automatically start on page load . off   (the "Run game" click also gives the game keyboard focus)
+Fullscreen button ................ on
+Enable scrollbars ................ off
+SharedArrayBuffer support ........ off   (not needed)
+
+Other viewport sizes (track always fills the frame: height = width x 0.58 + 48):
+    1100 x 686   everything except Lap and Last in the header
+     960 x 605   smallest that still shows Gap and Best (don't go smaller)
+
+
+DETAILS
+-------
+Genre ............................ Racing
+Tags (max 10) .................... time-trial, racing, neon, top-down, leaderboard, ghost, arcade, retro, singleplayer, keyboard
+Cover image ...................... itch/cover-630x500.png   (or itch/cover-1260x1000.png for extra sharpness)
+Screenshots (in this order) ...... itch/screenshot-1-rival-ghost.png
+                                   itch/screenshot-2-sector-split.png
+                                   itch/screenshot-3-new-record.png
+                                   itch/screenshot-4-track-select.png
+Custom noun ...................... (leave empty)
+
+AI disclosure .................... Yes. The code was written with AI assistance; the graphics and sound
+                                   are drawn and synthesized at runtime by that code; the texts were
+                                   AI-assisted.
+
+
+COMMUNITY AND VISIBILITY
+------------------------
+Comments ......................... on
+Visibility ....................... Draft first (test on itch), then Public
+
+
+TAGLINE ALTERNATIVES
+--------------------
+- Shave thousandths off your lap in a neon arena. 30 tracks, ghost rivals, global leaderboards.
+- One car. Thirty tracks. Every thousandth of a second counts.
+- Chase your ghost, beat your rivals, own the leaderboard. Neon time-attack racing.
+- Find the perfect line. Neon top-down time trials with online ghosts and leaderboards.
+
+
+DESCRIPTION (paste into the Description field)
+----------------------------------------------
+APEX ARENA
+Every 0.001 s counts.
+
+A neon time-attack racer. One car, the same setup for everyone. The only thing between
+you and the top of the leaderboard is your line through the corners.
+
+Features
+- 30 tracks, from easy ovals to brutal hairpin passes, including big scrolling circuits
+- Thousandth-of-a-second timing with F1-style colours: purple record, green personal best, yellow slower
+- Race your own ghost, or download a rival's best lap and chase it
+- Online leaderboards for every track. Pick a nickname and your best laps upload automatically
+- Gold, silver and bronze medals to earn on every track
+- Synth light-cycle engine sound and a crowd that cheers your records
+
+Controls
+- Arrow keys / WASD: drive
+- R / Space: restart lap
+- T: track select
+- [ ]: previous / next track
+- N: choose nickname
+
+Click inside the game once so it receives your keyboard. Best played on a desktop with a keyboard.
+
+
+CHECK BEFORE PUBLISHING
+-----------------------
+1. Test online play on itch itself. itch runs the game from its own address (an itch.zone
+   domain), not localhost. Supabase works from any address, so leaderboards and ghosts should
+   work, but records saved in the browser start empty there (they are tied to the site address).
+2. If you set up CAPTCHA (Cloudflare Turnstile) later, add itch's game address to the Turnstile
+   site's allowed hostnames, or new players can't sign up. Find the exact address by opening the
+   game on itch and checking the address of the game frame.
