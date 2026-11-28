@@ -34,3 +34,5 @@ A neon time-attack racer. One car, the same setup for everyone. The only thing b
 - N: choose nickname
 
 Click inside the game once so it receives your keyboard. Best played on a desktop with a keyboard.
+
+Game URL: https://snordback.github.io/ApexArena
